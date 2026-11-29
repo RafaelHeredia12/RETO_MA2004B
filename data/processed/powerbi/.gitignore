@@ -7,3 +7,9 @@
 /resumen_mensual.csv.age
 /transiciones.csv.age
 /validacion.csv.age
+/markov_dim_alerta.csv.age
+/markov_dim_segmento.csv.age
+/markov_matrices.csv.age
+/markov_proyeccion.csv.age
+/markov_estados.csv.age
+/markov_riesgo.csv.age

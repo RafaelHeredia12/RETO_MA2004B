@@ -1,0 +1,5 @@
+outs:
+- md5: 353543e691090fe2558d98cd66cd43d0
+  size: 623
+  hash: md5
+  path: markov_dim_alerta.csv.age

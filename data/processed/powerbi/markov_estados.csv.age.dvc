@@ -1,0 +1,5 @@
+outs:
+- md5: 06fb5e66bb6fdd1c4e9f5d59ab3b6aa9
+  size: 42434
+  hash: md5
+  path: markov_estados.csv.age

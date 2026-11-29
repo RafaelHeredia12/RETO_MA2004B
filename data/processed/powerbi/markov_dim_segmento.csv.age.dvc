@@ -1,0 +1,5 @@
+outs:
+- md5: a321bbdc81697a79e3fd7bab0e2b9a06
+  size: 530
+  hash: md5
+  path: markov_dim_segmento.csv.age

@@ -1,0 +1,5 @@
+outs:
+- md5: a100726b43e4b6fcc7a19ead3da4a17e
+  size: 539807
+  hash: md5
+  path: markov_proyeccion.csv.age

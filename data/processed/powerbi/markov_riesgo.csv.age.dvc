@@ -1,0 +1,5 @@
+outs:
+- md5: d0f0ca5df034a741a680a6d0ca07c3cb
+  size: 2843351
+  hash: md5
+  path: markov_riesgo.csv.age
