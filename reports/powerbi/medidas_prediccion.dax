@@ -1,0 +1,115 @@
+// Medidas de la página "Predicción" (Markov).
+// Antes: crea la tabla Horizonte Prediccion (Modelado → Nueva tabla):
+//     Horizonte Prediccion = DATATABLE ( "Meses", INTEGER, { { 1 }, { 3 }, { 6 } } )
+// Luego pega TODO esto en la Vista de consultas DAX y da clic en
+// "Actualizar el modelo con cambios". Después "Ejecutar" (F5) para ver la prueba.
+
+DEFINE
+    // ---------- Selección ----------
+    MEASURE Medidas[Horizonte Meses] =
+        SELECTEDVALUE ( 'Horizonte Prediccion'[Meses], 3 )
+
+    MEASURE Medidas[Estado Critico] =
+        SELECTEDVALUE ( markov_dim_alerta[ESTADO_CRITICO], "ROJO" )
+
+    MEASURE Medidas[Titulo Prediccion] =
+        "Probabilidad de estar en " & [Estado Critico] & " dentro de " & [Horizonte Meses] & " meses · "
+            & SELECTEDVALUE ( markov_dim_segmento[SEGMENTO], "elige un segmento" )
+
+    // ---------- Matriz ----------
+    // Solo tiene sentido con UNA alerta y UN segmento seleccionados
+    MEASURE Medidas[Prob Transicion Markov] =
+        IF (
+            HASONEVALUE ( markov_dim_alerta[ALERTA] ) && HASONEVALUE ( markov_dim_segmento[SEGMENTO] ),
+            SUM ( markov_matrices[PROBABILIDAD] )
+        )
+
+    // ---------- Proyección (todo el segmento) ----------
+    MEASURE Medidas[% SKU Proyectado] =
+        IF (
+            HASONEVALUE ( markov_dim_alerta[ALERTA] ) && HASONEVALUE ( markov_dim_segmento[SEGMENTO] ),
+            SUM ( markov_proyeccion[PROP_SKU] )
+        )
+
+    MEASURE Medidas[% Valor Proyectado] =
+        IF (
+            HASONEVALUE ( markov_dim_alerta[ALERTA] ) && HASONEVALUE ( markov_dim_segmento[SEGMENTO] ),
+            SUM ( markov_proyeccion[PROP_VALOR] )
+        )
+
+    MEASURE Medidas[% Critico Hoy] =
+        CALCULATE ( [% SKU Proyectado], markov_proyeccion[MESES] = 0, markov_proyeccion[ES_CRITICO] = 1 )
+
+    MEASURE Medidas[% Critico en Horizonte] =
+        VAR H = [Horizonte Meses]
+        RETURN CALCULATE ( [% SKU Proyectado], markov_proyeccion[MESES] = H, markov_proyeccion[ES_CRITICO] = 1 )
+
+    MEASURE Medidas[Cambio Critico] =
+        [% Critico en Horizonte] - [% Critico Hoy]
+
+    MEASURE Medidas[Valor Critico en Horizonte] =
+        VAR H = [Horizonte Meses]
+        RETURN
+            CALCULATE (
+                SUM ( markov_proyeccion[VALOR_ESPERADO_CLP] ),
+                markov_proyeccion[MESES] = H, markov_proyeccion[ES_CRITICO] = 1
+            ) * [Factor Moneda]
+
+    MEASURE Medidas[% Critico Largo Plazo] =
+        IF (
+            HASONEVALUE ( markov_dim_alerta[ALERTA] ) && HASONEVALUE ( markov_dim_segmento[SEGMENTO] ),
+            CALCULATE ( SUM ( markov_estados[LARGO_PLAZO] ), markov_estados[ES_CRITICO] = 1 )
+        )
+
+    MEASURE Medidas[Meses de Optimo a Critico] =
+        IF (
+            HASONEVALUE ( markov_dim_alerta[ALERTA] ) && HASONEVALUE ( markov_dim_segmento[SEGMENTO] ),
+            CALCULATE ( SUM ( markov_estados[MESES_HASTA_CRITICO] ), markov_estados[ES_OPTIMO] = 1 )
+        )
+
+    // ---------- Lista de riesgo por SKU (semáforo en días) ----------
+    MEASURE Medidas[Prob Critico SKU] =
+        VAR H = [Horizonte Meses]
+        RETURN
+            SWITCH (
+                TRUE (),
+                H <= 1, AVERAGE ( markov_riesgo[PROB_CRITICO_1M] ),
+                H >= 6, AVERAGE ( markov_riesgo[PROB_CRITICO_6M] ),
+                AVERAGE ( markov_riesgo[PROB_CRITICO_3M] )
+            )
+
+    MEASURE Medidas[Valor Esperado Critico SKU] =
+        VAR H = [Horizonte Meses]
+        RETURN
+            SWITCH (
+                TRUE (),
+                H <= 1, SUM ( markov_riesgo[VALOR_ESPERADO_1M] ),
+                H >= 6, SUM ( markov_riesgo[VALOR_ESPERADO_6M] ),
+                SUM ( markov_riesgo[VALOR_ESPERADO_3M] )
+            ) * [Factor Moneda]
+
+    MEASURE Medidas[Valor en Riesgo Lista] =
+        CALCULATE ( [Valor Esperado Critico SKU], markov_riesgo[YA_EN_CRITICO] = 0 )
+
+    MEASURE Medidas[SKU a Vigilar] =
+        COUNTROWS (
+            FILTER ( markov_riesgo, markov_riesgo[YA_EN_CRITICO] = 0 && [Prob Critico SKU] >= 0.3 )
+        )
+
+// Prueba: semáforo en días, todo el inventario, horizonte 3 meses.
+// Esperado: % Critico Hoy ≈ 22.7 %, en 3 meses ≈ 26.4 %, largo plazo ≈ 58.8 %,
+// valor en riesgo ≈ 1,101 millones CLP, SKU a vigilar = 428.
+EVALUATE
+CALCULATETABLE (
+    ROW (
+        "% Critico Hoy", [% Critico Hoy],
+        "% Critico en 3 m", [% Critico en Horizonte],
+        "% Critico Largo Plazo", [% Critico Largo Plazo],
+        "Meses de optimo a critico", [Meses de Optimo a Critico],
+        "Valor en riesgo (CLP)", [Valor en Riesgo Lista] / [Factor Moneda],
+        "SKU a vigilar", [SKU a Vigilar]
+    ),
+    markov_dim_alerta[ALERTA] = "SEMAFORO_DIAS",
+    markov_dim_segmento[SEGMENTO] = "Todo el inventario",
+    'Horizonte Prediccion'[Meses] = 3
+)

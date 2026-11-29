@@ -104,3 +104,66 @@ let
     Fuente = fnLeerCsv("validacion.csv", {"MES", "COLUMNA"}, {})
 in
     Fuente
+
+
+// =====================================================================
+//  Predicciones de Markov (entregable final). Se generan con el mismo
+//  comando del pipeline: uv run reto-ma2004b
+// =====================================================================
+
+// ---------- Consulta: markov_dim_alerta ----------
+let
+    Fuente = fnLeerCsv("markov_dim_alerta.csv", {"ALERTA", "ALERTA_TITULO", "ESTADO_CRITICO"}, {})
+in
+    Fuente
+
+
+// ---------- Consulta: markov_dim_segmento ----------
+let
+    Fuente = fnLeerCsv("markov_dim_segmento.csv", {"SEGMENTO", "TIPO_SEGMENTO"}, {})
+in
+    Fuente
+
+
+// ---------- Consulta: markov_matrices ----------
+let
+    Fuente = fnLeerCsv(
+        "markov_matrices.csv",
+        {"ORIGEN", "DESTINO", "ALERTA", "ALERTA_TITULO", "SEGMENTO", "TIPO_SEGMENTO"},
+        {}
+    )
+in
+    Fuente
+
+
+// ---------- Consulta: markov_proyeccion ----------
+let
+    Fuente = fnLeerCsv(
+        "markov_proyeccion.csv",
+        {"ALERTA", "ALERTA_TITULO", "SEGMENTO", "TIPO_SEGMENTO", "HORIZONTE", "ESTADO"},
+        {"MES_BASE", "MES_PROYECTADO"}
+    )
+in
+    Fuente
+
+
+// ---------- Consulta: markov_estados ----------
+let
+    Fuente = fnLeerCsv(
+        "markov_estados.csv",
+        {"ALERTA", "ALERTA_TITULO", "SEGMENTO", "TIPO_SEGMENTO", "ESTADO", "ERGODICA"},
+        {}
+    )
+in
+    Fuente
+
+
+// ---------- Consulta: markov_riesgo ----------
+let
+    Fuente = fnLeerCsv(
+        "markov_riesgo.csv",
+        {"CODIGO", "DESCRIPTOR", "NOMBRE_LINEA", "POLITICA_CANJE", "ESTADO_ACTUAL", "ESTADO_CRITICO"},
+        {"MES_BASE"}
+    )
+in
+    Fuente

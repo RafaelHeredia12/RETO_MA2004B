@@ -86,3 +86,24 @@ def test_proyeccion_conserva_probabilidad():
     assert np.allclose(proy.sum(axis=1), 1.0)
     assert proy.loc[1, "B"] == pytest.approx(0.1)
     assert proy.loc[2, "B"] == pytest.approx(0.9 * 0.1 + 0.1 * 0.5)
+
+
+def test_tablas_powerbi_son_consistentes():
+    p = partidas({"A": ["VERDE", "VERDE", "ÁMBAR", "ROJO"], "B": ["VERDE", "ÁMBAR", "ROJO", "VERDE"],
+                  "C": ["ROJO", "ROJO", "ROJO", "ROJO"], "D": ["VERDE", "VERDE", "VERDE", "ÁMBAR"]})
+    p = p.assign(DESCRIPTOR="X", DIAS_ANTIG=10, LINEA=400,
+                 NOMBRE_LINEA=p["CODIGO"].map({"A": "FARMACIA", "B": "FARMACIA", "C": "BELLEZA", "D": "BELLEZA"}),
+                 POLITICA_CANJE=p["CODIGO"].map({"A": "P0", "B": "P1", "C": "P0", "D": "P1"}))
+    tb = M.tablas_powerbi(p, alertas=["SEMAFORO_DIAS"], horizonte=3, pasos_riesgo=(1, 3))
+    assert set(tb) == {"markov_dim_alerta", "markov_dim_segmento", "markov_matrices",
+                       "markov_proyeccion", "markov_estados", "markov_riesgo"}
+    # cada renglón de cada matriz suma 1 (los segmentos sin datos toman el renglón global)
+    sumas = tb["markov_matrices"].groupby(["SEGMENTO", "ORIGEN"])["PROBABILIDAD"].sum()
+    assert np.allclose(sumas, 1.0)
+    # cada mes proyectado reparte el 100 %
+    proy = tb["markov_proyeccion"].groupby(["SEGMENTO", "MESES"])[["PROP_SKU", "PROP_VALOR"]].sum()
+    assert np.allclose(proy, 1.0)
+    # hoy coincide con el último mes observado: A, B, C, D = ROJO, VERDE, ROJO, ÁMBAR
+    hoy = tb["markov_proyeccion"].query("SEGMENTO == 'Todo el inventario' and MESES == 0").set_index("ESTADO")
+    assert hoy.loc["ROJO", "PROP_SKU"] == pytest.approx(0.5)
+    assert len(tb["markov_riesgo"]) == 4 and tb["markov_riesgo"]["YA_EN_CRITICO"].sum() == 2

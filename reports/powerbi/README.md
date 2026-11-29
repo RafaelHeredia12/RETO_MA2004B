@@ -6,6 +6,7 @@ Guía para armar el dashboard a partir de las tablas que genera el pipeline. Arc
 |---|---|
 | `power_query.m` | Código para cargar las tablas (parámetro de ruta + una función) |
 | `medidas.dax` | Todas las medidas del dashboard, listas para pegar |
+| `medidas_prediccion.dax` | Medidas de la página de predicción (Markov) para la Vista de consultas DAX |
 | `tema_inventarios.json` | Tema de colores y tipografía (Vista → Temas → Examinar temas) |
 | `Dashboard_inventarios.pbit` | Plantilla del dashboard (se guarda aquí cuando esté lista; ver sección 9) |
 
@@ -125,6 +126,51 @@ Filtros que pide el reto: **mes, rango de antigüedad y color de semáforo**.
 
 - Matriz: filas `transiciones[RANGO_ANTIG]`, columnas `transiciones[RANGO_SIGUIENTE]`, valor `Probabilidad Transicion` con escala de color (un solo tono, de claro a oscuro).
 - Lectura: de los SKU que hoy están en un rango, qué % estará en cada rango el mes siguiente. Es la entrada del modelo de la siguiente entrega.
+
+### Página 7 · Predicción (cadenas de Markov)
+
+Las tablas `markov_*` las genera el mismo pipeline (`uv run reto-ma2004b`) con `src/reto_ma2004b/markov.py`. Parten del último cierre (julio 2026) y excluyen las fechas de compra sospechosas de junio.
+
+| Tabla | Contenido |
+|---|---|
+| `markov_dim_alerta`, `markov_dim_segmento` | Catálogos para los segmentadores (6 alertas; todo el inventario, P0/P1 y cada línea) |
+| `markov_matrices` | Probabilidad de pasar de ORIGEN a DESTINO en un mes, por alerta y segmento |
+| `markov_proyeccion` | Distribución esperada de 0 a 12 meses, por número de SKU (`PROP_SKU`) y por valor (`PROP_VALOR`, `VALOR_ESPERADO_CLP`) |
+| `markov_estados` | Hoy vs. largo plazo (distribución estacionaria), permanencia y meses medios hasta el estado crítico |
+| `markov_riesgo` | Cada SKU del último mes con su probabilidad de llegar a ROJO (semáforo en días) en 1, 3 y 6 meses y el valor esperado |
+
+**Cargar**: los 6 bloques del final de `power_query.m` (misma función `fnLeerCsv`).
+
+**Relaciones** (uno a varios, filtro único):
+
+| Desde (1) | Hacia (varios) |
+|---|---|
+| `markov_dim_alerta[ALERTA]` | `markov_matrices[ALERTA]`, `markov_proyeccion[ALERTA]`, `markov_estados[ALERTA]` |
+| `markov_dim_segmento[SEGMENTO]` | `markov_matrices[SEGMENTO]`, `markov_proyeccion[SEGMENTO]`, `markov_estados[SEGMENTO]` |
+| `dim_linea[LINEA]` | `markov_riesgo[LINEA]` |
+
+Si Power BI crea relaciones automáticas entre las tablas `markov_*` (por ejemplo por `ALERTA_TITULO`), bórralas.
+
+**Ordenar por columna**: `markov_matrices[ORIGEN]` por `ORIGEN_ORDEN`, `markov_matrices[DESTINO]` por `DESTINO_ORDEN`, `markov_proyeccion[ESTADO]` y `markov_estados[ESTADO]` por `ESTADO_ORDEN`, `markov_dim_alerta[ALERTA_TITULO]` y `markov_dim_segmento[SEGMENTO]` por `ORDEN`.
+
+**Medidas**: Modelado → Nueva tabla → `Horizonte Prediccion = DATATABLE ( "Meses", INTEGER, { { 1 }, { 3 }, { 6 } } )`. Luego pega `medidas_prediccion.dax` en la Vista de consultas DAX → Actualizar el modelo con cambios → Ejecutar (la prueba debe dar 22.7 % hoy, 26.4 % a 3 meses, 58.8 % largo plazo, ~1,101 millones CLP y 428 SKU a vigilar).
+
+**Diseño**:
+
+```
+┌ Alerta ▾ ─ Segmento ▾ ─ Horizonte [1|3|6] ─ Moneda ──────────────────────────┐
+│ % crítico hoy │ % en h meses │ Cambio │ % largo plazo │ Valor en crítico │ Meses │
+│ Línea: % de SKU por estado, 0 a 12 meses │ Matriz de transición (mapa de calor) │
+│ Tabla: SKU con mayor valor esperado en ROJO (semáforo en días, sin los ya rojos) │
+└──────────────────────────────────────────────────────────────────────────────┘
+```
+
+- Segmentadores: `markov_dim_alerta[ALERTA_TITULO]` y `markov_dim_segmento[SEGMENTO]` con **selección única** (las medidas necesitan una alerta y un segmento); `Horizonte Prediccion[Meses]` en mosaico.
+- Tarjetas: `% Critico Hoy`, `% Critico en Horizonte`, `Cambio Critico`, `% Critico Largo Plazo`, `Valor Critico en Horizonte` (millones), `Meses de Optimo a Critico`. Título dinámico con `Titulo Prediccion`.
+- Línea: eje X `markov_proyeccion[MESES]`, eje Y `% SKU Proyectado`, leyenda `markov_proyeccion[ESTADO]`. Una segunda línea igual con `% Valor Proyectado` muestra la vista en pesos.
+- Matriz: filas `markov_matrices[ORIGEN]`, columnas `markov_matrices[DESTINO]`, valor `Prob Transicion Markov` (porcentaje), formato condicional → color de fondo → escala de un solo tono.
+- Tabla: `markov_riesgo` → `CODIGO`, `DESCRIPTOR`, `NOMBRE_LINEA`, `POLITICA_CANJE`, `ESTADO_ACTUAL`, `DIAS_ANTIG`, `Prob Critico SKU`, `Valor Esperado Critico SKU`; filtro del visual `YA_EN_CRITICO = 0`; ordenar por valor esperado de mayor a menor (N superior 50).
+- Texto: "Proyección desde el cierre de julio 2026. El filtro de mes no aplica a esta página."
 
 ## 7. Alertas automáticas
 

@@ -57,6 +57,11 @@ ALERTAS: dict[str, dict] = {
     },
 }
 
+# Orden único de todas las etiquetas de estado (respeta el orden dentro de cada alerta). Power BI
+# necesita un solo número de orden por etiqueta para "Ordenar por columna".
+ORDEN_ESTADOS = ["VERDE", "ÁMBAR", "ROJO", "SIN FECHA", "NORMAL", "REVISIÓN", "RIESGO ALTO",
+                 "OK", "MONITOREAR", "REVISAR", "INVÁLIDA", *[r[2] for r in C.RANGOS_DIAS], SIN_INVENTARIO]
+
 # Estado "malo" de cada alerta: el que interesa predecir
 ESTADO_CRITICO = {
     "SEMAFORO_DIAS": "ROJO",
@@ -515,3 +520,128 @@ def tabla_larga(res: ResultadoMarkov) -> pd.DataFrame:
     out.columns = ["ORIGEN", "DESTINO", "PROBABILIDAD", "CONTEO"]
     out.insert(0, "ALERTA", res.alerta)
     return out
+
+
+# ----------------------------------------------------------------------------- tablas para Power BI
+
+def _segmentos(partidas: pd.DataFrame) -> list[tuple[str, str, str | None, object]]:
+    """(SEGMENTO, TIPO_SEGMENTO, columna, valor): todo el inventario, cada política y cada línea."""
+    segs = [("Todo el inventario", "Total", None, None)]
+    if "POLITICA_CANJE" in partidas:
+        segs += [(f"Política {v}", "Política de canje", "POLITICA_CANJE", v)
+                 for v in sorted(partidas["POLITICA_CANJE"].dropna().unique())]
+    if "NOMBRE_LINEA" in partidas:
+        segs += [(v, "Línea", "NOMBRE_LINEA", v) for v in sorted(partidas["NOMBRE_LINEA"].dropna().unique())]
+    return segs
+
+
+def tablas_powerbi(partidas: pd.DataFrame, alertas: list[str] | None = None, horizonte: int = 12,
+                   pasos_riesgo: tuple[int, ...] = (1, 3, 6), alfa: float = 2.0,
+                   excluir_sospechosas: bool = True) -> dict[str, pd.DataFrame]:
+    """
+    Predicciones de Markov listas para Power BI (una matriz por alerta y segmento).
+
+    - markov_matrices:   probabilidad de transición ORIGEN → DESTINO
+    - markov_proyeccion: distribución esperada de 0 a `horizonte` meses (por SKU y por valor)
+    - markov_estados:    hoy vs. largo plazo, tiempos medios y permanencia de cada estado
+    - markov_riesgo:     cada SKU del último mes con su probabilidad de llegar al estado crítico
+                         del semáforo en días en 1, 3 y 6 meses y el valor esperado
+    - markov_dim_alerta, markov_dim_segmento: catálogos para los segmentadores
+    Segmentos: todo el inventario, cada política de canje y cada línea. Si un segmento no tiene
+    transiciones que salgan de algún estado, ese renglón se toma de la matriz global.
+    """
+    alertas = alertas or [a for a in ALERTAS if a in partidas]
+    mes_base = partidas["MES"].max()
+    base = partidas[partidas["MES"] == mes_base]
+    if excluir_sospechosas and "FULCOM_SOSPECHOSA" in base:
+        base = base[base["FULCOM_SOSPECHOSA"] != 1]
+    atributos = partidas[["CODIGO", "MES"] + [c for c in ["POLITICA_CANJE", "NOMBRE_LINEA"] if c in partidas]]
+
+    matrices, proyecciones, estados_tab = [], [], []
+    for alerta in alertas:
+        estados = estados_de(partidas, alerta)
+        orden = {e: (ORDEN_ESTADOS.index(e) + 1 if e in ORDEN_ESTADOS else 100 + i) for i, e in enumerate(estados)}
+        critico = ESTADO_CRITICO.get(alerta)
+        t = pares(partidas, alerta, excluir_sospechosas=excluir_sospechosas).merge(atributos, on=["CODIGO", "MES"], how="left")
+        p_global = matriz_transicion(conteos(t, estados))
+        pv_global = matriz_transicion(conteos(t, estados, ponderar=True))
+
+        for segmento, tipo, col, valor in _segmentos(partidas):
+            ts = t if col is None else t[t[col] == valor]
+            bs = base if col is None else base[base[col] == valor]
+            if ts.empty or bs.empty:
+                continue
+            n = conteos(ts, estados)
+            p = matriz_transicion(n).combine_first(p_global)
+            pv = matriz_transicion(conteos(ts, estados, ponderar=True)).combine_first(pv_global)
+            etiqueta = dict(ALERTA=alerta, ALERTA_TITULO=ALERTAS[alerta]["titulo"], SEGMENTO=segmento,
+                            TIPO_SEGMENTO=tipo)
+
+            larga = tabla_larga(ResultadoMarkov(alerta, estados, n, p, len(ts), ts["CODIGO"].nunique()))
+            larga = larga.drop(columns="ALERTA").assign(**etiqueta)
+            larga["ORIGEN_ORDEN"] = larga["ORIGEN"].map(orden)
+            larga["DESTINO_ORDEN"] = larga["DESTINO"].map(orden)
+            matrices.append(larga)
+
+            hoy_sku = bs[alerta].value_counts().reindex(estados).fillna(0)
+            hoy_val = bs["VALORIZACION"].clip(lower=0).groupby(bs[alerta]).sum().reindex(estados).fillna(0)
+            proy_sku = proyectar(p, hoy_sku / hoy_sku.sum(), horizonte)
+            proy_val = proyectar(pv, hoy_val / hoy_val.sum(), horizonte) if hoy_val.sum() > 0 else proy_sku * 0
+            for k in range(horizonte + 1):
+                for e in estados:
+                    proyecciones.append({
+                        **etiqueta, "MES_BASE": mes_base, "MESES": k,
+                        "MES_PROYECTADO": mes_base + pd.DateOffset(months=k),
+                        "HORIZONTE": "Hoy" if k == 0 else f"+{k} m",
+                        "ESTADO": e, "ESTADO_ORDEN": orden[e], "ES_CRITICO": int(e == critico),
+                        "PROP_SKU": proy_sku.loc[k, e], "PROP_VALOR": proy_val.loc[k, e],
+                        "SKU_ESPERADOS": proy_sku.loc[k, e] * hoy_sku.sum(),
+                        "VALOR_ESPERADO_CLP": proy_val.loc[k, e] * hoy_val.sum(),
+                    })
+
+            prop = propiedades(p)
+            pi = prop["estacionaria"]
+            hasta = tiempos_primer_paso(p, critico) if critico in estados else pd.Series(np.nan, index=estados)
+            for e in estados:
+                estados_tab.append({
+                    **etiqueta, "ESTADO": e, "ESTADO_ORDEN": orden[e], "ES_CRITICO": int(e == critico),
+                    "ES_OPTIMO": int(e == estados[0]), "HOY_SKU": hoy_sku[e] / hoy_sku.sum(),
+                    "LARGO_PLAZO": pi[e] if pi is not None else np.nan,
+                    "PERMANENCIA": p.loc[e, e],
+                    "MESES_DURACION": 1 / (1 - p.loc[e, e]) if p.loc[e, e] < 1 else np.inf,
+                    "MESES_RETORNO": (1 / pi[e]) if pi is not None and pi[e] > 0 else np.nan,
+                    "MESES_HASTA_CRITICO": hasta[e],
+                    "ERGODICA": "Sí" if prop["ergodica"] else "No",
+                    "TRANSICIONES": len(ts),
+                })
+
+    # Lista de riesgo por SKU (semáforo en días)
+    alerta_r = "SEMAFORO_DIAS" if "SEMAFORO_DIAS" in alertas else alertas[0]
+    riesgo = None
+    for k in pasos_riesgo:
+        r = riesgo_por_sku(partidas, alerta_r, pasos=k, alfa=alfa, excluir_sospechosas=excluir_sospechosas,
+                           solo_fuera_de_destino=False)
+        r = r.rename(columns={"PROB_DESTINO": f"PROB_CRITICO_{k}M", "VALOR_ESPERADO_DESTINO": f"VALOR_ESPERADO_{k}M"})
+        riesgo = r if riesgo is None else riesgo.merge(
+            r[["CODIGO", f"PROB_CRITICO_{k}M", f"VALOR_ESPERADO_{k}M"]], on="CODIGO")
+    lineas = partidas.drop_duplicates("CODIGO", keep="last").set_index("CODIGO")["LINEA"]
+    riesgo.insert(3, "LINEA", riesgo["CODIGO"].map(lineas))
+    riesgo["ESTADO_CRITICO"] = ESTADO_CRITICO[alerta_r]
+    riesgo["YA_EN_CRITICO"] = (riesgo["ESTADO_ACTUAL"] == ESTADO_CRITICO[alerta_r]).astype(int)
+    riesgo["MES_BASE"] = mes_base
+    for c in ["SIN_HISTORIA"]:
+        riesgo[c] = riesgo[c].astype(int)
+
+    dim_alerta = pd.DataFrame([{"ALERTA": a, "ALERTA_TITULO": ALERTAS[a]["titulo"], "ESTADO_CRITICO": ESTADO_CRITICO.get(a),
+                                "ORDEN": i + 1} for i, a in enumerate(alertas)])
+    dim_segmento = pd.DataFrame([{"SEGMENTO": s, "TIPO_SEGMENTO": t, "ORDEN": i + 1}
+                                 for i, (s, t, _, _) in enumerate(_segmentos(partidas))])
+    return {
+        "markov_dim_alerta": dim_alerta,
+        "markov_dim_segmento": dim_segmento,
+        "markov_matrices": pd.concat(matrices, ignore_index=True),
+        "markov_proyeccion": pd.DataFrame(proyecciones),
+        "markov_estados": pd.DataFrame(estados_tab).replace([np.inf, -np.inf], np.nan),
+        "markov_riesgo": riesgo.sort_values(f"VALOR_ESPERADO_{pasos_riesgo[len(pasos_riesgo) // 2]}M",
+                                            ascending=False).reset_index(drop=True),
+    }

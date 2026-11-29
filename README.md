@@ -45,6 +45,7 @@ Opciones principales del pipeline:
 | `--validar` | Compara cada columna contra los valores que calculó Excel |
 | `--excel` | Además exporta un `.xlsx` con todas las tablas |
 | `--recetario archivo.csv` | Recetario manual (`MES,RECETARIO`) para meses cuyo Kardex no trae TD DETA |
+| `--sin-predicciones` | No genera las tablas de predicción de Markov (`markov_*.csv`) para Power BI |
 
 Resultados de validación (enero a julio 2026): 965,706 de 965,718 celdas iguales a Excel; las 12 restantes son celdas que Excel deja en `#N/A`, que el código mantiene visibles a propósito.
 
@@ -60,4 +61,4 @@ M.propiedades(r.matriz)                                                    # cla
 M.riesgo_por_sku(partidas, "SEMAFORO_DIAS", pasos=3)                       # SKU con más valor esperado en rojo
 ```
 
-Por defecto se excluyen las transiciones con la fecha de compra sospechosa de junio 2026. La app (`app/streamlit_app.py`) permite elegir alerta, segmento o SKU, el suavizado y el horizonte de predicción.
+Por defecto se excluyen las transiciones con la fecha de compra sospechosa de junio 2026. El pipeline también deja las predicciones listas para Power BI (`markov_matrices`, `markov_proyeccion`, `markov_estados`, `markov_riesgo` y sus catálogos); ver `reports/powerbi/README.md`, página 7. La app (`app/streamlit_app.py`) permite elegir alerta, segmento o SKU, el suavizado y el horizonte de predicción.

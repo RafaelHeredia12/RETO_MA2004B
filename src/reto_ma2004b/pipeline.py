@@ -18,6 +18,7 @@ Salidas (data/processed/powerbi/ por defecto):
     transiciones.csv     cambio de rango de antigüedad de cada SKU entre meses (Markov)
     dim_*.csv            líneas, semáforo y rangos (orden y colores)
     validacion.csv       coincidencia contra los valores de Excel (con --validar)
+    markov_*.csv         predicciones de Markov: matrices, proyección, estados y lista de riesgo por SKU
     ejecucion.json       qué archivos se procesaron, cuándo y con qué parámetros
 """
 
@@ -32,7 +33,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from . import carga, indicadores, reglas, validacion
+from . import carga, indicadores, markov, reglas, validacion
 
 COLUMNAS_PARTIDAS = [
     "MES", "MES_ORDEN", "CODIGO", "DESCRIPTOR", "LINEA", "NOMBRE_LINEA", "POLITICA_CANJE",
@@ -69,7 +70,8 @@ def procesar_mes(path_kardex: Path, path_balanza: Path, recetario: float | None,
 
 def ejecutar(entradas: list[Path], salida: Path, meses: list[str] | None = None,
              politica_estado: str = "meses", incremental: bool = False,
-             validar: bool = False, excel: bool = False, recetario_csv: Path | None = None) -> dict:
+             validar: bool = False, excel: bool = False, recetario_csv: Path | None = None,
+             predicciones: bool = True) -> dict:
     inicio = time.time()
     archivos = carga.ubicar_archivos(entradas)
     disponibles = archivos["meses"]
@@ -126,6 +128,8 @@ def ejecutar(entradas: list[Path], salida: Path, meses: list[str] | None = None,
 
     tablas = {"partidas": partidas, "resumen_mensual": resumen, "alertas": alertas,
               "transiciones": trans, **dims}
+    if predicciones and partidas["MES"].nunique() > 1:
+        tablas.update(markov.tablas_powerbi(partidas))
     if validaciones:
         tablas["validacion"] = pd.concat(validaciones, ignore_index=True)
 
@@ -180,8 +184,11 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--validar", action="store_true", help="Compara contra los valores calculados por Excel")
     p.add_argument("--excel", action="store_true", help="Además guarda un .xlsx con todas las tablas")
     p.add_argument("--recetario", type=Path, help="CSV opcional MES,RECETARIO para meses sin TD DETA")
+    p.add_argument("--sin-predicciones", action="store_true",
+                   help="No genera las tablas de predicción de Markov (markov_*.csv)")
     a = p.parse_args(argv)
-    ejecutar(a.entrada, a.salida, a.meses, a.politica, a.incremental, a.validar, a.excel, a.recetario)
+    ejecutar(a.entrada, a.salida, a.meses, a.politica, a.incremental, a.validar, a.excel, a.recetario,
+             predicciones=not a.sin_predicciones)
 
 
 if __name__ == "__main__":

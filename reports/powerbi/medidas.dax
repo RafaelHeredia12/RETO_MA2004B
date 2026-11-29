@@ -226,3 +226,8 @@ DIVIDE (
     COUNTROWS ( transiciones ),
     CALCULATE ( COUNTROWS ( transiciones ), REMOVEFILTERS ( transiciones[RANGO_SIGUIENTE], transiciones[RANGO_SIGUIENTE_ORDEN] ) )
 )
+
+
+// ---------- 8. Predicción (Markov) ----------
+// Las medidas de la página "Predicción" están en medidas_prediccion.dax
+// (se pegan todas juntas en la Vista de consultas DAX).
